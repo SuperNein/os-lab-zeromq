@@ -1,0 +1,219 @@
+\documentclass[11pt, a4paper]{article}
+
+\usepackage[a4paper, margin=2.5cm]{geometry}
+\usepackage{fontspec}
+\usepackage[bidi=basic]{babel}
+\babelprovide[main, import, onchar=ids fonts]{russian}
+\babelprovide[import, onchar=ids fonts]{english}
+\babelfont{rm}{Noto Sans}
+\babelfont{sf}{Noto Sans}
+\babelfont{tt}{Noto Sans Mono}
+
+\usepackage{enumitem}
+\setlist[itemize]{label=-}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+
+\usepackage{microtype}
+
+\setlength{\emergencystretch}{3em}
+
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{backcolor}{rgb}{0.97,0.97,0.97}
+
+\lstset{
+    backgroundcolor=\color{backcolor},
+    basicstyle=\ttfamily\scriptsize,
+    breaklines=true,
+    breakatwhitespace=true,
+    breakautoindent=true,
+    postbreak=\mbox{\textcolor{codegray}{\(\hookrightarrow\)\ }},
+    columns=fullflexible,
+    keepspaces=true,
+    frame=single,
+    rulecolor=\color{black!20},
+    numbers=left,
+    numbersep=6pt,
+    numberstyle=\tiny\color{codegray},
+    showstringspaces=false,
+    tabsize=2,
+    xleftmargin=15pt,
+    framexleftmargin=15pt
+}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=black,
+    urlcolor=blue
+}
+
+\begin{document}
+
+\begin{titlepage}
+    \centering
+    {\small МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ РОССИЙСКОЙ ФЕДЕРАЦИИ\par}
+    \vspace{0.3cm}
+    {\small Федеральное государственное автономное образовательное учреждение высшего образования\par}
+    {\small «Московский авиационный институт (национальный исследовательский университет)»\par}
+    
+    \vspace{4cm}
+    {\Large \textbf{ОТЧЁТ ПО ЛАБОРАТОРНОЙ РАБОТЕ №6--8}\par}
+    
+    \vspace{1.2cm}
+    {\large \textbf{Дисциплина:}\par}
+    {\large Операционные системы и архитектура компьютера\par}
+    
+    \vspace{0.8cm}
+    {\large \textbf{Тема:}\par}
+    {\large Очереди сообщений. ZeroMQ\par}
+    
+    \vspace{3.5cm}
+    \begin{flushright}
+        \begin{tabular}{@{}r@{}}
+            \textbf{Выполнил:} \\
+            Студент группы М8О-203БВ-25 \\
+            К. П. Смаге \\[0.8cm]
+            \textbf{Преподаватель:} \\
+            Е. С. Миронов \\
+        \end{tabular}
+    \end{flushright}
+    
+    \vfill
+    {\large Москва, 2026 г.\par}
+\end{titlepage}
+
+\section{Условие}
+\begingroup
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5\baselineskip}
+\textbf{Цель работы} --- освоить обмен сообщениями между процессами и асинхронную обработку запросов.
+
+\textbf{Задание} --- реализовать управляющий и вычислительные узлы. Пользователь должен иметь возможность отправить запрос одному узлу, пока другой выполняет вычисления. При аварийном завершении процесса его предки должны продолжать работу.
+
+\textbf{Вариант 26} --- бинарное дерево поиска, суммирование от $1$ до $10^8$ целых чисел и проверка доступности отдельного узла командой \texttt{ping}.
+
+\endgroup
+
+\section{Метод решения}
+\subsection{Дерево вычислительных узлов}
+Управляющий процесс \texttt{parent} хранит дерево и запускает для каждой вершины отдельный процесс \texttt{child} с помощью \texttt{fork} и \texttt{execl}. Пользователь задаёт идентификатор узла (\texttt{id}), а операционная система назначает процессу PID.
+
+Все процессы \texttt{child} имеют общего родителя в ОС. Дерево задаёт маршрут сообщений. При вставке меньший ключ идёт влево, больший --- вправо. Например, после добавления узлов 10, 5, 15 и 3 запрос к узлу 3 проходит по пути $10 \to 5 \to 3$. Ответ возвращается через 5 и 10.
+
+\subsection{Обмен сообщениями}
+У каждого процесса есть приёмный сокет ZeroMQ типа \texttt{PULL}. Для отправки процесс открывает сокет \texttt{PUSH} и подключается к локальному адресу следующего узла. Сообщение содержит команду, номер запроса, маршрут, числа и промежуточную сумму.
+
+После отправки \texttt{exec} управляющий процесс сохраняет номер запроса и продолжает читать команды. По этому номеру он сопоставляет ответ с запросом, даже если ответы пришли в другом порядке.
+
+\subsection{Проверка доступности и удаление}
+По команде \texttt{ping} управляющий процесс проверяет через \texttt{waitpid} с флагом \texttt{WNOHANG}, не завершился ли какой-либо процесс на пути к узлу. Затем он ждёт ответа на пробный запрос до двух секунд.
+
+Лист удаляется сразу. Если у вершины один дочерний узел, он занимает её место. Если дочерних узлов два, программа проверяет доступность узла с наименьшим ключом в правом поддереве. Если этот узел не отвечает, она проверяет узел с наибольшим ключом в левом поддереве. Если обе замены недоступны, дерево остаётся прежним.
+
+После удаления вершины \texttt{parent} завершает её процесс сигналом \texttt{SIGKILL} и получает статус завершения через \texttt{waitpid}. При вводе \texttt{Ctrl+D} программа дожидается ответов или истечения тайм-аутов и завершает оставшиеся процессы.
+
+\newpage
+\section{Описание программы}
+Программа написана на C++20 для Linux. Для сборки нужны CMake версии 3.16 или выше и библиотека ZeroMQ (\texttt{libzmq3-dev} в Ubuntu).
+
+\begin{itemize}[noitemsep]
+    \item \path{parent.cpp}, \path{process.cpp} --- ввод команд и управление процессами;
+    \item \path{tree.cpp} --- вставка, удаление и поиск пути по ключу;
+    \item \path{channel.cpp}, \path{message.cpp} --- передача и сериализация сообщений;
+    \item \path{child.cpp}, \path{node.cpp} --- запуск узла, пересылка запросов и вычисления.
+\end{itemize}
+
+Команды сборки и запуска выполняются из корня проекта.
+\begin{lstlisting}
+cmake -B build
+cmake --build build
+./build/bin/parent
+\end{lstlisting}
+
+\noindent\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Команда} & \textbf{Действие} \\
+\midrule
+\texttt{create id [parent]} & Создать узел и вывести PID. Дерево определяет родителя по ключу, параметр \texttt{parent} игнорируется. \\
+\texttt{exec id n k1 ... kn} & Вычислить сумму $k_1+\ldots+k_n$ на узле \texttt{id}. \\
+\texttt{ping id} & Вывести 1, если узел доступен, иначе 0. Для неизвестного ключа вывести \texttt{Error: Not found}. \\
+\texttt{remove id} & Удалить вершину и завершить её процесс. \\
+\bottomrule
+\end{tabularx}
+
+\subsection{Ключевые фрагменты реализации}
+\textbf{Отправка запроса} (\path{parent.cpp}). Первым сообщение получает корень.
+\begin{lstlisting}[language=C++]
+message.request_id = ++sequence_;
+return channel_.send(message.path.front(), message);
+\end{lstlisting}
+
+\textbf{Вычисление суммы} (\path{node.cpp}). Узел получает до $262\,144$ чисел за раз. Начальное значение суммы имеет тип \texttt{int64\_t}.
+\begin{lstlisting}[language=C++]
+auto sum = std::accumulate(message.numbers.begin(), message.numbers.end(), message.result);
+reply(message, Command::RESULT, sum);
+\end{lstlisting}
+
+\textbf{Обработка ответа} (\path{parent.cpp}). Если остались числа, следующая порция уходит на тот же узел вместе с накопленной суммой.
+\begin{lstlisting}[language=C++]
+if (response.command != Command::RESULT) {
+    std::cout << "Error:" << request.id << ": Node is unavailable\n";
+} else if (request.remaining > 0) {
+    send_batch(request, response.result);
+} else {
+    std::cout << "Ok:" << request.id << ": " << response.result << '\n';
+}
+\end{lstlisting}
+
+\newpage
+\section{Результаты работы}
+\subsection{Проверка команд}
+В Linux (WSL) созданы четыре узла. Слева приведены команды, справа --- ответы программы. Для узла 3 сумма равна $7-2+6+1=12$.
+\begin{lstlisting}
+create 10             Ok: 408
+create 5              Ok: 411
+create 15             Ok: 414
+create 3              Ok: 417
+exec 3 4 7 -2 6 1     Ok:3: 12
+ping 3                Ok: 1
+\end{lstlisting}
+
+Во втором терминале командой \texttt{kill -9 411} завершён процесс узла 5. В первом терминале получены следующие ответы.
+\begin{lstlisting}
+ping 5                Ok: 0
+ping 3                Ok: 0
+ping 10               Ok: 1
+exec 15 2 20 22       Ok:15: 42
+remove 10             Ok
+ping 10               Error: Not found
+ping 15               Ok: 1
+\end{lstlisting}
+
+\subsection{Проверка асинхронности}
+В отдельном запуске узлу 2 передано $10^8$ единиц, а следом узлу 1 --- одно число 42. Первым пришёл ответ \texttt{Ok:1: 42}, затем \texttt{Ok:2: 100000000}. Оба результата совпали с ожидаемыми.
+
+\section{Анализ результатов}
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{@{}lXX@{}}
+\toprule
+\textbf{Узел} & \textbf{После завершения процесса узла 5} & \textbf{Причина} \\
+\midrule
+5 & Недоступен & Процесс с PID 411 завершён. \\
+3 & Недоступен & Маршрут проходит через 5. \\
+10 & Отвечает на \texttt{ping} & Корень получает запрос напрямую. \\
+15 & Возвращает сумму 42 & Путь $10 \to 15$ сохранился. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+После удаления корня 10 его место занял узел 15. Для ключа 10 программа сообщила об отсутствии вершины. Ключ 5 остался в дереве, хотя его процесс завершился.
+
+\section{Выводы}
+Порядок завершения вычислений может отличаться от порядка команд. Номер запроса позволяет определить, к какой команде относится ответ. При отказе промежуточного узла связь с его потомками теряется, а предки и соседняя ветвь продолжают работу.
+
+\end{document}
